@@ -2,10 +2,14 @@ from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from grpclib.testing import ChannelFor
 from PIL import Image
 from viam.components.camera import Camera
 from viam.media.video import CameraMimeType, ViamImage
 from viam.proto.app.robot import ComponentConfig
+from viam.resource.manager import ResourceManager
+from viam.services.vision import VisionClient
+from viam.services.vision.service import VisionRPCService
 from viam.utils import dict_to_struct
 
 from src.moondream import moondream as Moondream
@@ -335,6 +339,31 @@ class TestPropertiesAndCaptureAll:
         assert props.classifications_supported is True
         assert props.detections_supported is True
         assert props.object_point_clouds_supported is False
+        assert props.detections_3d_supported is False
+
+    @pytest.mark.asyncio
+    async def test_detections_3d_not_supported(self, service):
+        with pytest.raises(NotImplementedError):
+            await service.get_detections_3d("cam")
+
+    @pytest.mark.asyncio
+    async def test_capture_all_over_grpc(self, service):
+        service._test_model.query.return_value = {"answer": "box"}
+        service._test_model.detect.return_value = {"objects": [{"x_min": 0, "y_min": 0, "x_max": 1, "y_max": 1}]}
+
+        async with ChannelFor([VisionRPCService(ResourceManager([service]))]) as channel:
+            result = await VisionClient(service.name, channel).capture_all_from_camera(
+                "cam",
+                return_image=True,
+                return_classifications=True,
+                return_detections=True,
+                return_detections_3d=True,
+            )
+
+        assert result.image is not None
+        assert [c.class_name for c in result.classifications] == ["box"]
+        assert [d.class_name for d in result.detections] == ["box"]
+        assert result.detections_3d == []
 
     @pytest.mark.asyncio
     async def test_capture_all_respects_flags(self, service):
